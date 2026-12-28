@@ -1,5 +1,6 @@
 # 과제 제공 앱은 재배포하지 않는다. agent-app.zip 을 app/agent-app/ 에 풀어서 사용
 app/agent-app/
 .DS_Store
-# 과제 원문은 로컬에만 둔다
+# 과제 원문과 작업 계획은 로컬에만 둔다
 mission.md
+plan.md
