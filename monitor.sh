@@ -33,6 +33,7 @@ warn() { echo "[WARNING] $*"; }
 die()  { echo "[ERROR] $2" >&2; exit "$1"; }
 
 # ---------- Health Check ----------
+# [1] Agent 앱 프로세스 존재 여부 검사: is_app, find_app_pid, check_process
 # 'tail -f <앱 파일>' 처럼 이름만 포함한 프로세스를 앱으로 오인하지 않도록,
 # 실행 파일 자체이거나 python 이 실행 중인 스크립트인 경우만 인정한다.
 is_app() {
@@ -63,6 +64,7 @@ find_app_pid() {
     [[ -n $first ]] && echo "$first"
 }
 
+# [1] 앱 PID 를 찾지 못하면 exit 1
 check_process() {
     printf "Checking process '%s'... " "$PROCESS_NAME"
     if ! APP_PID=$(find_app_pid); then
@@ -72,6 +74,7 @@ check_process() {
     echo "[OK] (PID: $APP_PID)"
 }
 
+# [2] 15034번 포트 LISTEN 상태 검사: LISTEN 이 아니면 exit 1
 check_port() {
     printf 'Checking port %s... ' "$AGENT_PORT"
     if [[ -z $(ss -H -ltn "sport = :$AGENT_PORT" 2>/dev/null) ]]; then
@@ -82,6 +85,7 @@ check_port() {
 }
 
 # ---------- 상태 점검 (경고만) ----------
+# [3] 방화벽 활성화 여부 검사: 비활성이어도 경고만 하고 계속 진행
 check_firewall() {
     local out
     printf 'Checking firewall... '
@@ -105,9 +109,11 @@ check_firewall() {
 }
 
 # ---------- 자원 수집 (시스템 전체 기준) ----------
+# [4] CPU, 메모리, 디스크 사용률 계산: collect_cpu, collect_mem, collect_disk
 # 출력: "<total> <idle+iowait>"  (guest 값은 user 에 이미 포함되어 제외)
 read_cpu() { awk '/^cpu /{ print $2+$3+$4+$5+$6+$7+$8+$9, $5+$6; exit }' /proc/stat; }
 
+# [4] CPU: /proc/stat 을 간격을 두고 두 번 읽어 그 사이의 사용률을 계산
 collect_cpu() {
     local first second
     first=$(read_cpu); sleep "$CPU_INTERVAL"; second=$(read_cpu)
@@ -120,13 +126,16 @@ collect_cpu() {
     }'
 }
 
+# [4] 메모리: (전체 - 사용 가능) / 전체
 collect_mem() {
     awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2}
          END { if (!t) exit 1; printf "%.1f", 100*(t-a)/t }' /proc/meminfo
 }
 
+# [4] 디스크: 루트(/) 파티션의 사용률
 collect_disk() { df -P / | awk 'NR==2 { sub("%", "", $5); print $5 }'; }
 
+# [5] 임계값 초과 여부 판단 및 경고 출력 (종료하지 않음)
 # bash 산술은 정수만 다루므로 소수 비교는 awk 로 한다.
 check_threshold() {
     local name=$1 value=$2 limit=$3
@@ -136,6 +145,7 @@ check_threshold() {
 }
 
 # ---------- 로그 ----------
+# [6] 기록 전 용량 관리: 10MB 이상이면 번호를 밀어 최대 10개 유지
 rotate_log() {
     local size i
     [[ -f $LOG_FILE ]] || return 0
@@ -150,6 +160,7 @@ rotate_log() {
     mv -f "$LOG_FILE" "$LOG_FILE.1"
 }
 
+# [6] 검사 결과를 로그 파일(monitor.log)에 한 줄 추가
 append_log() {
     [[ -d $LOG_DIR && -w $LOG_DIR ]] || die 2 "log directory is not writable: $LOG_DIR"
     # cron 과 수동 실행이 겹쳐도 회전이 꼬이지 않도록 디렉토리에 잠금을 건다.
@@ -168,10 +179,11 @@ main() {
     echo "====== SYSTEM MONITOR RESULT ======"
     echo
     echo "[HEALTH CHECK]"
-    check_process
-    check_port
-    check_firewall
+    check_process      # [1] 프로세스 검사
+    check_port         # [2] 포트 검사
+    check_firewall     # [3] 방화벽 검사
 
+    # [4] 사용률 계산
     CPU=$(collect_cpu)   || die 2 "failed to collect CPU usage"
     MEM=$(collect_mem)   || die 2 "failed to collect memory usage"
     DISK=$(collect_disk) || die 2 "failed to collect disk usage"
@@ -182,11 +194,12 @@ main() {
     echo "MEM Usage : ${MEM}%"
     echo "DISK Used : ${DISK}%"
     echo
+    # [5] 임계값 판단 및 경고
     check_threshold CPU  "$CPU"  "$CPU_WARN"
     check_threshold MEM  "$MEM"  "$MEM_WARN"
     check_threshold DISK_USED "$DISK" "$DISK_WARN"
 
-    append_log
+    append_log         # [6] 로그 파일에 추가
 
     # 보너스 report.sh 가 함께 설치되어 있으면 통계도 보여 준다.
     if [[ -x $SCRIPT_DIR/report.sh ]]; then
