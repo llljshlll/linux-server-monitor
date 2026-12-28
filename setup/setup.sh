@@ -11,7 +11,6 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 ADMIN_HOME=/home/agent-admin
 AGENT_HOME=$ADMIN_HOME/agent-app
 LOG_DIR=/var/log/agent-app
-ARCHIVE_DIR=/var/log/monitor/agent-app/archive
 
 step() { echo "==> $*"; }
 
@@ -58,13 +57,11 @@ install -d -o agent-admin -g agent-admin  -m 750  "$AGENT_HOME"
 install -d -o agent-admin -g agent-common -m 2770 "$AGENT_HOME/upload_files"
 install -d -o agent-admin -g agent-core   -m 2770 "$AGENT_HOME/api_keys" "$LOG_DIR"
 install -d -o agent-dev   -g agent-core   -m 2750 "$AGENT_HOME/bin"
-install -d -m 755 /var/log/monitor /var/log/monitor/agent-app
-install -d -o agent-admin -g agent-core   -m 2770 "$ARCHIVE_DIR"
 # 상위 디렉토리는 목록 열람 없이 통과(x)만 허용한다.
 setfacl -m g:agent-common:x,g:agent-core:x "$ADMIN_HOME" "$AGENT_HOME"
 # 기본 ACL: 누가 만든 파일이든 umask 와 무관하게 그룹이 R/W 가능하다.
 setfacl -d -m u::rwx,g::rwx,g:agent-common:rwx,o::--- "$AGENT_HOME/upload_files"
-setfacl -d -m u::rwx,g::rwx,g:agent-core:rwx,o::---   "$AGENT_HOME/api_keys" "$LOG_DIR" "$ARCHIVE_DIR"
+setfacl -d -m u::rwx,g::rwx,g:agent-core:rwx,o::---   "$AGENT_HOME/api_keys" "$LOG_DIR"
 
 step "6. 키 파일과 앱"
 echo "agent_api_key_test" > "$AGENT_HOME/api_keys/t_secret.key"
@@ -96,10 +93,8 @@ for f in .profile .bashrc; do
     grep -q '\.agent_env' "$ADMIN_HOME/$f" || sed -i '1i . "$HOME/.agent_env"' "$ADMIN_HOME/$f"
 done
 
-step "8. 스크립트 설치 (agent-dev:agent-core 750)"
-for s in monitor.sh report.sh retention.sh; do
-    install -o agent-dev -g agent-core -m 750 "$SRC/$s" "$AGENT_HOME/bin/$s"
-done
+step "8. monitor.sh 설치 (agent-dev:agent-core 750)"
+install -o agent-dev -g agent-core -m 750 "$SRC/monitor.sh" "$AGENT_HOME/bin/monitor.sh"
 
 step "9. sudoers: agent-core 에 'ufw status' 만 허용"
 echo '%agent-core ALL=(root) NOPASSWD: /usr/sbin/ufw status' > /etc/sudoers.d/agent-monitor.tmp
@@ -115,7 +110,6 @@ AGENT_PORT=15034
 AGENT_LOG_DIR=$LOG_DIR
 AGENT_PROCESS_NAME=$APP
 * * * * * $AGENT_HOME/bin/monitor.sh >> $LOG_DIR/monitor.cron.out 2>&1
-10 0 * * * $AGENT_HOME/bin/retention.sh >> $LOG_DIR/monitor.cron.out 2>&1
 CRON
 systemctl enable --now cron >/dev/null 2>&1
 

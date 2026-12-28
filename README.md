@@ -70,6 +70,8 @@
 
 ## 3. 수행 과정과 필수 증거
 
+> 스크린샷을 찍은 뒤 보너스 스크립트를 제거했습니다. 그래서 화면에 보이는 `STATISTICS REPORT`와 crontab의 `retention.sh`는 현재 코드에 없습니다.
+
 ### 3.1 SSH 포트 변경과 root 접속 차단
 
 `/etc/ssh/sshd_config`에서 두 값을 바꾸고 SSH를 재시작했습니다.
@@ -230,7 +232,5 @@ orb -m codyssey-monitor -u root bash "$PWD/tests/verify.sh"
 | 파일 | 역할 |
 |---|---|
 | [monitor.sh](monitor.sh) | 상태 점검과 로그 기록 |
-| [report.sh](report.sh) | 로그의 평균/최대/최소 요약 (보너스 1) |
-| [retention.sh](retention.sh) | 7일 지난 로그 압축, 30일 지난 압축본 삭제 (보너스 2) |
 | [setup/setup.sh](setup/setup.sh) | 서버 구성 자동화 |
 | [tests/verify.sh](tests/verify.sh) | 권한, 관제, 로그 관리 검증 |

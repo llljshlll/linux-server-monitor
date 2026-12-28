@@ -27,8 +27,6 @@ MAX_BYTES=${MONITOR_MAX_BYTES:-10485760}           # 10MB
 readonly MAX_FILES=10                              # monitor.log + .1 ~ .9
 CPU_INTERVAL=${MONITOR_CPU_INTERVAL:-1}            # CPU 샘플 간격(초)
 
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-
 warn() { echo "[WARNING] $*"; }
 die()  { echo "[ERROR] $2" >&2; exit "$1"; }
 
@@ -145,18 +143,24 @@ check_threshold() {
 }
 
 # ---------- 로그 ----------
-# [6] 기록 전 용량 관리: 10MB 이상이면 번호를 밀어 최대 10개 유지
+# [6] 기록 전 용량 관리 (logrotate 대신 직접 구현)
+# monitor.log 와 .1 ~ .9 를 합쳐 최대 10개, 파일당 약 10MB 를 유지한다.
 rotate_log() {
     local size i
     [[ -f $LOG_FILE ]] || return 0
+    # 1) 기록 직전에 monitor.log 크기를 확인하고, 10MB 미만이면 그대로 둔다.
     size=$(stat -c %s "$LOG_FILE") || return 1
     (( size >= MAX_BYTES )) || return 0
+    # 2) 10MB 이상이면 가장 오래된 monitor.log.9 를 삭제한다.
     rm -f "$LOG_FILE.$((MAX_FILES - 1))" || return 1
+    # 3) .8 -> .9, ..., .1 -> .2 순서로 뒤에서부터 옮긴다.
+    #    앞에서부터 옮기면 다음 번호의 파일을 덮어쓴다.
     for (( i = MAX_FILES - 2; i >= 1; i-- )); do
         if [[ -f $LOG_FILE.$i ]]; then
             mv -f "$LOG_FILE.$i" "$LOG_FILE.$((i + 1))" || return 1
         fi
     done
+    # 4) monitor.log 를 .1 로 바꾼다. 새 monitor.log 는 append_log 가 기록하며 만든다.
     mv -f "$LOG_FILE" "$LOG_FILE.1"
 }
 
@@ -201,11 +205,6 @@ main() {
 
     append_log         # [6] 로그 파일에 추가
 
-    # 보너스 report.sh 가 함께 설치되어 있으면 통계도 보여 준다.
-    if [[ -x $SCRIPT_DIR/report.sh ]]; then
-        echo
-        AGENT_LOG_DIR=$LOG_DIR "$SCRIPT_DIR/report.sh" || warn "statistics report failed"
-    fi
     echo
     echo "[INFO] Log appended: $LOG_FILE"
 }
