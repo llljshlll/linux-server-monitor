@@ -1,54 +1,236 @@
-# linux-server-monitor
+# Linux 서버 구축과 모니터링 자동화
 
-Ubuntu 22.04 서버에 보안·권한 설정을 하고, 앱의 상태와 시스템 자원을 매분 기록하는 Bash 관제 스크립트입니다.
+리눅스 서버에 보안과 권한을 설정하고 앱을 실행한 뒤, 앱과 서버의 상태를 매분 자동으로 기록하는 미션입니다.
 
-**제출 문서: [요구사항 수행 내역서](docs/요구사항-수행-내역서.md)** (설정 기록, 필수 증거 8종, 로그 용량관리 증거)
+장애가 났을 때 로그가 없으면 원인을 감으로 찾아야 합니다. 그래서 서버 상태를 **데이터로 남기는 것**이 핵심입니다.
 
-## 구성 내용
+## 목차
 
-- **SSH**: 포트 20022, root 원격 로그인 차단
-- **방화벽(UFW)**: 인바운드 20022/tcp, 15034/tcp만 허용
-- **계정/권한**: 역할별 계정 3개와 그룹 2개, ACL로 공유 디렉토리와 보안 디렉토리 분리
-- **관제**: `agent-admin`의 cron이 `monitor.sh`를 매분 실행
+1. [미션에서 한 일](#1-미션에서-한-일)
+2. [배경 지식](#2-배경-지식)
+3. [수행 과정과 필수 증거](#3-수행-과정과-필수-증거)
+4. [막혔던 부분과 해결](#4-막혔던-부분과-해결)
+5. [배운 점](#5-배운-점)
+6. [실행 방법](#6-실행-방법)
 
-## 스크립트
+## 1. 미션에서 한 일
 
-| 파일 | 역할 |
+| 단계 | 내용 |
 |---|---|
-| [monitor.sh](monitor.sh) | 프로세스·포트 확인, 방화벽 점검, CPU/MEM/DISK 수집과 경고, 로그 기록 및 회전(10MB, 10개) |
-| [report.sh](report.sh) | `monitor.log`의 평균/최대/최소 요약, 구간 지정 가능 (보너스 1) |
-| [retention.sh](retention.sh) | 7일 지난 로그 압축·보관, 30일 지난 압축본 삭제 (보너스 2) |
-| [setup/setup.sh](setup/setup.sh) | 서버 구성 전체를 적용 |
-| [tests/verify.sh](tests/verify.sh) | 권한, 관제, 로그 회전, 보존 정책 검증 (38개 항목) |
-| [evidence/capture.sh](evidence/capture.sh) | 로그 회전 증거의 출력 수집과 PNG 생성 |
+| 보안 | SSH 포트를 20022로 변경, root 원격 접속 차단, 방화벽으로 필요한 포트만 허용 |
+| 권한 | 역할별 계정 3개와 그룹 2개를 만들고 공유 폴더와 보안 폴더 분리 |
+| 앱 실행 | 제공된 agent 앱을 일반 계정으로 실행 |
+| 관제 | `monitor.sh`로 앱과 서버 자원을 점검하고 로그로 기록 |
+| 자동화 | cron으로 `monitor.sh`를 매분 실행 |
 
-로그 형식:
+**환경**: Ubuntu 22.04 LTS (OrbStack), Bash
+
+## 2. 배경 지식
+
+### 서버와 클라이언트
+
+**서버**는 네트워크로 다른 컴퓨터나 프로그램의 요청을 받아 서비스를 제공하는 컴퓨터 또는 프로그램입니다. 클라이언트가 요청하고 서버가 응답합니다.
+
+예를 들어 내가 만든 AI 모델을 다른 사람도 쓰게 한다면 이렇게 동작합니다.
 
 ```
-[2026-12-28 00:58:02] PID:11026 CPU:2.9% MEM:8.6% DISK_USED:2%
+사용자가 이미지 전송 → 서버가 GPU로 AI 모델 실행 → 결과를 사용자에게 반환
 ```
 
-`monitor.sh` 종료 코드는 정상(경고 포함) `0`, 프로세스·포트 이상 `1`, 로그 기록 등 내부 오류 `2`입니다.
+여기서 모델을 실행하고 요청을 처리하는 컴퓨터가 서버입니다.
 
-## 실행 방법
+### 왜 리눅스인가
 
-macOS와 [OrbStack](https://orbstack.dev) 기준입니다. `evidence/capture.sh`에는 Google Chrome도 필요합니다.
+리눅스는 Windows나 macOS 같은 운영체제이고, 서버와 개발 환경에 널리 쓰입니다.
 
-1. 과제에서 제공하는 `agent-app.zip`을 `app/agent-app/`에 풉니다. 저장소에는 포함하지 않았습니다.
-2. 저장소 루트에서 실행합니다.
+- 명령줄 도구가 풍부해 작업을 자동화하기 쉽다.
+- 서버용 소프트웨어와 개발 도구가 많다.
+- 사용자, 권한, 자원 관리 기능이 체계적이다.
+- 오픈소스라서 필요에 맞게 구성하기 좋다.
+
+맥북의 운영체제는 macOS라서, OrbStack으로 Ubuntu 가상 환경 `codyssey-monitor`를 만들어 진행했습니다.
+
+### 방화벽, SSH 서버, 앱의 역할
+
+외부 요청은 아래 순서로 처리됩니다.
+
+```
+              ┌─ 20022 → SSH 서버 → 계정 인증 → 서버 관리
+외부 → 방화벽 ┼─ 15034 → agent 앱 → 앱의 요청 처리
+              └─ 그 외 → 차단
+```
+
+| 구성 요소 | 하는 일 |
+|---|---|
+| 방화벽 | 해당 포트로 들어오는 연결을 허용할지 차단할지 판단 |
+| SSH 서버 | 접속한 사용자가 유효한 리눅스 계정인지 인증 |
+| 앱 | 자기 포트로 들어온 요청을 처리. 사용자 인증이 필요하면 앱이 직접 담당 |
+
+방화벽은 연결을 통과시킬지만 정하고, **누구인지 확인하는 일은 SSH 서버나 앱이 합니다.**
+
+## 3. 수행 과정과 필수 증거
+
+### 3.1 SSH 포트 변경과 root 접속 차단
+
+`/etc/ssh/sshd_config`에서 두 값을 바꾸고 SSH를 재시작했습니다.
+
+```
+Port 20022
+PermitRootLogin no
+```
+
+- **포트 변경**: 기본 포트 22번을 노리는 자동 공격 시도를 줄입니다. 포트만 바꿔서는 충분하지 않아 root 차단과 함께 적용합니다.
+- **root 차단**: root는 시스템 전체를 관리하는 최고 권한 계정입니다. 외부에서 root로 바로 로그인할 수 있으면, 인증 정보가 유출됐을 때 공격자가 즉시 서버 전체를 제어할 수 있습니다.
+
+`sshd -T`로 실제 적용된 값을, `ss -tlnp`로 20022번에서 대기 중인 것을 확인했습니다.
+
+![SSH 설정 확인](evidence/01-ssh.png)
+
+### 3.2 방화벽 설정
+
+UFW와 firewalld 중 Ubuntu에서 기본으로 쓰는 **UFW를 선택**했습니다. 들어오는 연결은 모두 막고 필요한 두 포트만 열었습니다. 접속이 끊기지 않도록 허용 규칙을 먼저 넣고 활성화했습니다.
 
 ```bash
+ufw default deny incoming
+ufw allow 20022/tcp     # SSH
+ufw allow 15034/tcp     # agent 앱
+ufw enable
+```
+
+![방화벽 확인](evidence/02-firewall.png)
+
+### 3.3 계정과 그룹
+
+모두가 같은 권한을 갖지 않도록 역할별로 계정을 나누고, 권한은 그룹 단위로 줬습니다.
+
+| 계정 | 역할 | agent-common | agent-core |
+|---|---|:-:|:-:|
+| agent-admin | 운영, 앱과 cron 실행 | O | O |
+| agent-dev | 개발, `monitor.sh` 소유 | O | O |
+| agent-test | 테스트 | O | X |
+
+![계정과 그룹 확인](evidence/03-accounts.png)
+
+### 3.4 디렉토리와 권한
+
+| 경로 | 접근 가능한 그룹 | 용도 |
+|---|---|---|
+| `agent-app/upload_files` | agent-common | 모두가 쓰는 공유 폴더 |
+| `agent-app/api_keys` | agent-core만 | 키 보관 |
+| `/var/log/agent-app` | agent-core만 | 로그 보관 |
+
+- 폴더 권한 `2770`은 소유자와 그룹만 읽고 쓸 수 있고, 새 파일이 폴더의 그룹을 물려받는다는 뜻입니다.
+- ACL 기본값을 설정해, 누가 만든 파일이든 같은 그룹이 읽고 쓸 수 있게 했습니다.
+
+agent-test로 접속해 보면 `upload_files`에는 파일을 만들 수 있지만 `api_keys`는 거부됩니다.
+
+![권한 확인](evidence/04-permissions.png)
+
+### 3.5 앱 실행
+
+agent 앱은 관제 연습용으로 제공된 프로그램입니다. 시작할 때 서버 구성을 5단계로 검사하고, 통과하면 15034번 포트를 연 뒤 CPU와 메모리 사용량을 올렸다 내리기를 반복합니다.
+
+실행에 필요한 경로와 포트는 환경 변수로 지정했습니다.
+
+```bash
+AGENT_HOME=/home/agent-admin/agent-app
+AGENT_PORT=15034
+AGENT_UPLOAD_DIR=/home/agent-admin/agent-app/upload_files
+AGENT_KEY_PATH=/home/agent-admin/agent-app/api_keys
+AGENT_LOG_DIR=/var/log/agent-app
+```
+
+root가 아닌 agent-admin으로 실행했고, 5단계 모두 `[OK]`와 `Agent READY`가 나왔습니다.
+
+![앱 부팅 확인](evidence/05-app-boot.png)
+
+### 3.6 monitor.sh
+
+[monitor.sh](monitor.sh)는 아래 순서로 동작합니다.
+
+| 순서 | 하는 일 | 문제가 있으면 |
+|:-:|---|---|
+| 1 | 앱 프로세스가 있는지 확인 | `exit 1`로 종료 |
+| 2 | 15034번 포트가 열려 있는지 확인 | `exit 1`로 종료 |
+| 3 | 방화벽이 켜져 있는지 확인 | 경고만 출력 |
+| 4 | CPU, 메모리, 디스크 사용률 계산 | |
+| 5 | 임계값 비교 (CPU 20%, 메모리 10%, 디스크 80% 초과) | 경고만 출력 |
+| 6 | `monitor.log`에 한 줄 기록 | |
+
+앱이 죽었거나 포트가 닫혔으면 서비스가 멈춘 것이므로 실패로 끝냅니다. 방화벽이나 자원 문제는 서비스가 아직 동작하므로 경고만 남기고 계속합니다.
+
+**정상 실행, 그리고 닫힌 포트를 지정했을 때의 실패(`1`)**
+
+![monitor.sh 실행](evidence/06-monitor-run.png)
+
+**앱이 꺼져 있을 때의 실패**
+
+![프로세스 없음](evidence/06-monitor-process-fail.png)
+
+**방화벽을 잠시 껐을 때의 경고**: 경고 후에도 로그 기록까지 진행합니다. 확인 후 다시 켰습니다.
+
+![방화벽 경고](evidence/06-monitor-warnings.png)
+
+### 3.7 로그 누적과 cron 자동 실행
+
+agent-admin의 crontab에 매분 실행을 등록했습니다. `* * * * *`는 분, 시, 일, 월, 요일이 모두 "매번"이라는 뜻입니다.
+
+```
+* * * * * /home/agent-admin/agent-app/bin/monitor.sh >> /var/log/agent-app/monitor.cron.out 2>&1
+```
+
+로그는 정해진 형식으로 한 줄씩 쌓입니다.
+
+```
+[2026-12-28 14:01:02] PID:5087 CPU:2.4% MEM:8.3% DISK_USED:2%
+```
+
+아래 화면에서 매분 02~03초에 새 줄이 생기는 것이 cron의 자동 실행입니다. 13:55:50과 14:00:51은 직접 실행한 기록이고, 중간에 PID가 바뀐 것은 앱을 다시 실행했기 때문입니다.
+
+![cron과 로그 확인](evidence/07-08-cron-log.png)
+
+**로그 용량 관리**: 로그가 계속 쌓이면 디스크가 가득 찰 수 있습니다. 그래서 `monitor.sh`는 기록하기 직전에 크기를 확인합니다. 10MB 이상이면 가장 오래된 `monitor.log.9`를 지우고 번호를 하나씩 뒤로 민 다음 새 파일에 씁니다. 최대 10개 파일만 유지됩니다.
+
+## 4. 막혔던 부분과 해결
+
+| 문제 | 원인 | 해결 |
+|---|---|---|
+| 앱이 Boot 2단계에서 `Key Path Mismatch`로 실패 | 미션 문서는 `AGENT_KEY_PATH`를 키 파일 경로로 안내하지만 앱은 폴더 경로를 요구 | 값을 `api_keys` 폴더로 변경 |
+| 앱이 3단계에서 `Missing File: secret.key`로 실패 | 미션 문서의 파일명은 `t_secret.key` | `t_secret.key`는 두고 `secret.key` 링크를 추가 |
+| agent-admin으로 `ufw disable`을 하면 오류 | 방화벽 변경은 root만 가능 | root로 돌아가 실행. agent-admin에는 상태 조회만 허용 |
+| `monitor.sh`가 `[FAIL]`로 끝남 | 터미널을 닫아 앱도 함께 종료됨 | 앱을 백그라운드로 실행 |
+
+## 5. 배운 점
+
+- **필요한 포트만 연다**: 기본을 차단으로 두면 실수로 켠 프로그램도 외부에 노출되지 않는다.
+- **필요한 권한만 준다**: 공유 폴더와 보안 폴더를 나누면 계정 하나가 뚫려도 피해 범위가 줄어든다.
+- **환경 변수로 설정을 분리한다**: 경로나 포트가 바뀌어도 코드를 고치지 않아도 된다. cron은 셸 설정 파일을 읽지 않으므로 crontab에도 따로 적어야 한다.
+- **종료 코드가 중요하다**: `exit 1`로 끝나면 사람이 화면을 보지 않아도 다른 프로그램이 실패를 알 수 있다.
+- **로그는 남기는 것만큼 정리도 중요하다**: 정리하지 않은 로그가 디스크를 채우면 그 자체가 장애가 된다.
+
+## 6. 실행 방법
+
+macOS와 [OrbStack](https://orbstack.dev) 기준입니다. 과제에서 제공하는 `agent-app.zip`은 저장소에 없으므로 `app/agent-app/`에 먼저 풀어야 합니다.
+
+```bash
+# 서버 생성과 구성
 orb create ubuntu:jammy codyssey-monitor
 orb -m codyssey-monitor -u root bash "$PWD/setup/setup.sh"
-orb -m codyssey-monitor -u root su - agent-admin               # 접속 후 agent-app/agent-app-linux-arm64 실행
-orb -m codyssey-monitor -u root bash "$PWD/tests/verify.sh"    # 새 터미널에서, 앱이 떠 있는 상태로
+
+# 앱 실행 (이 터미널은 열어 둔다)
+orb -m codyssey-monitor -u root su - agent-admin
+agent-app/agent-app-linux-arm64      # Intel Mac은 agent-app-linux-x86
+
+# 새 터미널에서 동작 검증
+orb -m codyssey-monitor -u root bash "$PWD/tests/verify.sh"
 ```
 
 > `setup.sh`는 SSH 포트, 방화벽, 계정을 바꾸므로 실습용 서버에서만 실행하세요.
 
-## 문서
-
-- [요구사항 수행 내역서](docs/요구사항-수행-내역서.md)
-- [작업 과정 요약](docs/작업-과정.md)
-- [구현 계획](plan.md)
-- [증거 자료](evidence/)
+| 파일 | 역할 |
+|---|---|
+| [monitor.sh](monitor.sh) | 상태 점검과 로그 기록 |
+| [report.sh](report.sh) | 로그의 평균/최대/최소 요약 (보너스 1) |
+| [retention.sh](retention.sh) | 7일 지난 로그 압축, 30일 지난 압축본 삭제 (보너스 2) |
+| [setup/setup.sh](setup/setup.sh) | 서버 구성 자동화 |
+| [tests/verify.sh](tests/verify.sh) | 권한, 관제, 로그 관리 검증 |
