@@ -1,0 +1,24 @@
+## 설정 파일과 실효값
+root@codyssey-monitor:~# grep -nE '^(Port|PermitRootLogin|Include)' /etc/ssh/sshd_config; ls -A /etc/ssh/sshd_config.d
+12:Include /etc/ssh/sshd_config.d/*.conf
+14:Port 20022
+33:PermitRootLogin no
+
+root@codyssey-monitor:~# sshd -T | grep -E '^(port|permitrootlogin) '
+port 20022
+permitrootlogin no
+
+root@codyssey-monitor:~# ss -tulnp | grep sshd
+tcp   LISTEN 0      128                0.0.0.0:20022      0.0.0.0:*    users:(("sshd",pid=8981,fd=3))           
+tcp   LISTEN 0      128                   [::]:20022         [::]:*    users:(("sshd",pid=8981,fd=4))           
+
+## 같은 임시 키를 agent-admin 과 root 에 등록한 뒤 접속 비교 (시험 후 키 삭제)
+root@codyssey-monitor:~# ssh -F ssh_test -p 20022 agent-admin@server 'echo login ok: $(whoami)'
+login ok: agent-admin
+
+root@codyssey-monitor:~# ssh -F ssh_test -p 20022 root@server whoami
+root@127.0.0.1: Permission denied (publickey,password).
+
+root@codyssey-monitor:~# ssh -F ssh_test -p 22 agent-admin@server whoami
+ssh: connect to host 127.0.0.1 port 22: Connection refused
+

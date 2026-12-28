@@ -1,0 +1,15 @@
+agent-admin@codyssey-monitor:~$ ls -l $AGENT_LOG_DIR
+total 20
+-rw-rw----+ 1 agent-admin agent-core 11735 Dec 28 00:58 agent_app.log
+-rw-rw----+ 1 agent-admin agent-core  2007 Dec 28 00:58 monitor.cron.out
+-rw-rw----+ 1 agent-admin agent-core   379 Dec 28 00:58 monitor.log
+
+agent-admin@codyssey-monitor:~$ wc -l $AGENT_LOG_DIR/monitor.log; tail -n 10 $AGENT_LOG_DIR/monitor.log
+6 /var/log/agent-app/monitor.log
+[2026-12-28 00:56:02] PID:11026 CPU:0.3% MEM:8.1% DISK_USED:2%
+[2026-12-28 00:56:53] PID:11026 CPU:0.0% MEM:9.4% DISK_USED:2%
+[2026-12-28 00:56:55] PID:11026 CPU:50.6% MEM:9.5% DISK_USED:2%
+[2026-12-28 00:57:00] PID:11026 CPU:1.6% MEM:8.7% DISK_USED:2%
+[2026-12-28 00:57:02] PID:11026 CPU:1.4% MEM:8.6% DISK_USED:2%
+[2026-12-28 00:58:02] PID:11026 CPU:2.9% MEM:8.6% DISK_USED:2%
+
