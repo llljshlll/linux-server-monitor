@@ -88,6 +88,12 @@ PermitRootLogin no
 
 ![SSH 설정 확인](evidence/01-ssh.png)
 
+| 명령어 | 설명 |
+|---|---|
+| `sshd -T` | SSH 서버에 실제 적용된 설정 출력 |
+| `grep -i -e ...` | 그중 포트와 root 로그인 줄만 골라 보기 |
+| `ss -tlnp` | 열려 있는 TCP 포트와 사용 중인 프로그램 보기 |
+
 ### 3.2 방화벽 설정
 
 UFW와 firewalld 중 Ubuntu에서 기본으로 쓰는 **UFW를 선택**했습니다. 들어오는 연결은 모두 막고 필요한 두 포트만 열었습니다. 접속이 끊기지 않도록 허용 규칙을 먼저 넣고 활성화했습니다.
@@ -101,6 +107,10 @@ ufw enable
 
 ![방화벽 확인](evidence/02-firewall.png)
 
+| 명령어 | 설명 |
+|---|---|
+| `ufw status` | 방화벽이 켜져 있는지, 어떤 포트를 허용하는지 보기 |
+
 ### 3.3 계정과 그룹
 
 모두가 같은 권한을 갖지 않도록 역할별로 계정을 나누고, 권한은 그룹 단위로 줬습니다.
@@ -112,6 +122,10 @@ ufw enable
 | agent-test | 테스트 | O | X |
 
 ![계정과 그룹 확인](evidence/03-accounts.png)
+
+| 명령어 | 설명 |
+|---|---|
+| `id 계정명` | 계정의 번호와 소속 그룹 보기 |
 
 ### 3.4 디렉토리와 권한
 
@@ -127,6 +141,14 @@ ufw enable
 agent-test로 접속해 보면 `upload_files`에는 파일을 만들 수 있지만 `api_keys`는 거부됩니다.
 
 ![권한 확인](evidence/04-permissions.png)
+
+| 명령어 | 설명 |
+|---|---|
+| `ls -l` | 파일과 폴더의 권한, 소유자, 그룹 보기 |
+| `getfacl api_keys` | 폴더의 상세 권한(ACL) 보기 |
+| `su - agent-test` | agent-test 계정으로 전환 |
+| `touch upload_files/a` | 빈 파일 만들기 (쓰기 가능한지 시험) |
+| `ls api_keys` | 폴더 열어 보기 (거부되는지 시험) |
 
 ### 3.5 앱 실행
 
@@ -145,6 +167,11 @@ AGENT_LOG_DIR=/var/log/agent-app
 root가 아닌 agent-admin으로 실행했고, 5단계 모두 `[OK]`와 `Agent READY`가 나왔습니다.
 
 ![앱 부팅 확인](evidence/05-app-boot.png)
+
+| 명령어 | 설명 |
+|---|---|
+| `cd agent-app` | 앱 폴더로 이동 |
+| `./agent-app-linux-arm64` | 현재 폴더의 앱 실행 |
 
 ### 3.6 monitor.sh
 
@@ -165,13 +192,29 @@ root가 아닌 agent-admin으로 실행했고, 5단계 모두 `[OK]`와 `Agent R
 
 ![monitor.sh 실행](evidence/06-monitor-run.png)
 
+| 명령어 | 설명 |
+|---|---|
+| `bin/monitor.sh` | 점검 스크립트 실행 |
+| `AGENT_PORT=9999 bin/monitor.sh` | 이번 실행만 포트를 9999로 바꿔 실패 상황 만들기 |
+| `echo $?` | 직전 명령의 종료 코드 보기 (0 정상, 1 실패) |
+
 **앱이 꺼져 있을 때의 실패**
 
 ![프로세스 없음](evidence/06-monitor-process-fail.png)
 
+| 명령어 | 설명 |
+|---|---|
+| `su - agent-admin` | agent-admin 계정으로 전환 |
+| `agent-app/bin/monitor.sh` | 앱이 꺼진 상태에서 점검 스크립트 실행 |
+
 **방화벽을 잠시 껐을 때의 경고**: 경고 후에도 로그 기록까지 진행합니다. 확인 후 다시 켰습니다.
 
 ![방화벽 경고](evidence/06-monitor-warnings.png)
+
+| 명령어 | 설명 |
+|---|---|
+| `ufw disable` | 방화벽 끄기 (경고 시험용) |
+| `agent-app/bin/monitor.sh` | 방화벽이 꺼진 상태에서 점검 스크립트 실행 |
 
 ### 3.7 로그 누적과 cron 자동 실행
 
@@ -190,6 +233,12 @@ agent-admin의 crontab에 매분 실행을 등록했습니다. `* * * * *`는 �
 아래 화면에서 매분 02~03초에 새 줄이 생기는 것이 cron의 자동 실행입니다. 13:55:50과 14:00:51은 직접 실행한 기록이고, 중간에 PID가 바뀐 것은 앱을 다시 실행했기 때문입니다.
 
 ![cron과 로그 확인](evidence/07-08-cron-log.png)
+
+| 명령어 | 설명 |
+|---|---|
+| `crontab -l` | 등록된 자동 실행 목록 보기 |
+| `cd /var/log/agent-app` | 로그 폴더로 이동 |
+| `tail monitor.log` | 로그의 마지막 10줄 보기 |
 
 **로그 용량 관리**: 로그가 계속 쌓이면 디스크가 가득 찰 수 있습니다. 그래서 `monitor.sh`는 기록하기 직전에 크기를 확인합니다. 10MB 이상이면 가장 오래된 `monitor.log.9`를 지우고 번호를 하나씩 뒤로 민 다음 새 파일에 씁니다. 최대 10개 파일만 유지됩니다.
 
